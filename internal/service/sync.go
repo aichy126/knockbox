@@ -94,12 +94,28 @@ func (s *Sync) Since(userID, since int64, limit int) (*SyncResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	var mark int64
 	if has {
-		var mark int64
 		_, _ = fmtSscan(wm, &mark)
 		if since > 0 && since < mark {
 			out.Reset = true
 			since = 0
+		}
+	}
+	// 全量加载（从 0 开始，或刚被要求重载）必须在一页之内越过水位线。
+	// 游标停在本页最后一条；它要是还低于水位线，下一页的请求会被上面那条判断
+	// 当成「离线太久」再次重载、退回第一页——客户端从此只能拿到同一页，而且不报错。
+	// 所以这一页把水位线之前的行一次给全，limit 只约束水位线之后的部分。
+	// 这一段的行数受保留期约束，有上限。
+	if since < mark {
+		var below int64
+		if _, err := s.d.Engine().SQL(
+			"SELECT COUNT(*) FROM message WHERE user_id = ? AND rev > ? AND rev <= ?",
+			userID, since, mark).Get(&below); err != nil {
+			return nil, err
+		}
+		if int(below) > limit {
+			limit = int(below)
 		}
 	}
 
@@ -131,6 +147,11 @@ func (s *Sync) Since(userID, since int64, limit int) (*SyncResult, error) {
 	out.HasMore = len(msgs) == limit
 	if out.HasMore {
 		out.Rev = msgs[len(msgs)-1].Rev
+		// 水位线之前的行这一页已经全给了，游标直接站到水位线上，
+		// 下一页就不会再触发重载。
+		if out.Rev < mark {
+			out.Rev = mark
+		}
 	}
 
 	var purges []models.PurgeLog
