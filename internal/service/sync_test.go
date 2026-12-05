@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 
 	_ "github.com/aichy126/igo/db"
@@ -145,5 +146,67 @@ func TestSinceResetsWhenBehindGCWatermark(t *testing.T) {
 	}
 	if page.Reset {
 		t.Error("since 在水位线之后，不该要求重载")
+	}
+}
+
+// 新设备从 0 开始全量同步、而 GC 水位线落在第一页之后时，必须能翻到底。
+//
+// 第一页的游标停在本页最后一条；如果它仍低于水位线，下一次请求就会被当成
+// 「离线太久的老设备」要求重载、退回第一页，客户端拿到的永远是同一页。
+// 这里照客户端的做法翻页（reset 只是提示，游标照样取 page.Rev），
+// 断言能在有限次数内拿到全部消息并停下来。
+func TestFullLoadPagesPastGCWatermark(t *testing.T) {
+	d, _ := newTestDAO(t)
+	uid := mustUser(t, d)
+	ch, err := NewChannel(d).Create(uid, ChannelInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = 10
+	s := NewSend(d)
+	for i := 0; i < total; i++ {
+		if _, err := s.Deliver(ch, SendInput{Body: "m"}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 水位线落在第 7 条附近：limit=3 时第一页、第二页的游标都在它之前
+	cur, err := d.CurrentRev()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.KVSet(models.KVGCWatermark, fmt.Sprint(cur-3), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	sync := NewSync(d)
+	seen := map[string]bool{}
+	cursor := int64(0)
+	for i := 0; ; i++ {
+		if i >= total {
+			t.Fatalf("翻了 %d 页还没结束，只拿到 %d 条——游标卡在水位线之前反复重载", i, len(seen))
+		}
+		page, err := sync.Since(uid, cursor, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range page.Messages {
+			seen[m.UID] = true
+		}
+		cursor = page.Rev
+		if !page.HasMore {
+			break
+		}
+	}
+	if len(seen) != total {
+		t.Fatalf("全量同步应当拿到 %d 条，实际 %d 条", total, len(seen))
+	}
+
+	// 翻完之后再同步一次，不该再被要求重载
+	page, err := sync.Since(uid, cursor, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Reset {
+		t.Error("全量同步完成后游标仍低于水位线，下一次同步又会重载")
 	}
 }
