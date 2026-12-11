@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { me, clearMe } from '../store'
 import { post } from '../api'
-import { mark } from '../icons'
+import { mark, REPO_URL } from '../icons'
 import Icon from './Icon.vue'
 import LangSwitch from './LangSwitch.vue'
 import { crumbs } from '../crumbs'
@@ -56,6 +56,7 @@ async function signOut() {
         </nav>
         <div class="spacer" />
         <div class="tools">
+          <a class="iconbtn" :href="REPO_URL" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><Icon name="github" :size="16" /></a>
           <LangSwitch />
           <span class="who"><i>{{ (me?.user.username || '?')[0].toUpperCase() }}</i>{{ me?.user.username }}</span>
           <button type="button" class="btn ghost sm" @click="signOut"><Icon name="logout" :size="14" />{{ t('nav.logout') }}</button>

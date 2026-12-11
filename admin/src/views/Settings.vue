@@ -6,6 +6,8 @@ import { get, put, post } from '../api'
 import { me, loadMe, clearMe } from '../store'
 import { onUnauthorized } from '../router'
 import { setCrumbs } from '../crumbs'
+import Icon from '../components/Icon.vue'
+import { REPO_SLUG, REPO_URL } from '../icons'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -102,6 +104,7 @@ onMounted(() => { setCrumbs([{ text: t('nav.settings') }]); load() })
           <div class="k">{{ t('settings.info_url') }}</div><div class="v mono">{{ me.server.external_url }}</div>
           <div class="k">{{ t('settings.info_version') }}</div><div class="v mono">{{ me.server.version }}</div>
           <div class="k">{{ t('settings.info_mode') }}</div><div class="v"><span class="badge" :class="me.server.public_enabled ? 'info' : 'muted'">{{ me.server.public_enabled ? t('settings.mode_public') : t('settings.mode_self') }}</span></div>
+          <div class="k">{{ t('settings.info_source') }}</div><div class="v mono"><a class="extlink" :href="REPO_URL" target="_blank" rel="noopener noreferrer"><Icon name="github" :size="14" /><span>{{ REPO_SLUG }}</span><Icon name="external" :size="12" /></a></div>
         </div>
       </div>
       <div class="card">

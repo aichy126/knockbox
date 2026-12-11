@@ -284,6 +284,8 @@ func UserError(l Lang, code string, args ...any) string {
 func LangSwitch(cur Lang) string {
 	var b strings.Builder
 	b.WriteString(`<nav class="langsw">`)
+	b.WriteString(`<a class="iconbtn" href="` + RepoURL + `" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">` +
+		Svg("github", 15) + `</a>`)
 	for _, l := range langs {
 		if l == cur {
 			continue
@@ -334,10 +336,11 @@ func langSwitchTo(cur Lang, next, wrapClass, btnClass string) string {
 
 // LangCSS 开关的样式。固定在右上角，不参与各页自己的栅格。
 const LangCSS = `
-.langsw{position:fixed;top:14px;right:16px;z-index:9;display:flex;gap:6px}
-.langsw a{font-size:12.5px;padding:5px 10px;
+.langsw{position:fixed;top:14px;right:16px;z-index:9;display:flex;align-items:center;gap:6px}
+.langsw a{display:inline-flex;align-items:center;justify-content:center;height:30px;font-size:12.5px;padding:0 11px;
   border:1px solid var(--line);border-radius:999px;background:var(--card);
   color:var(--muted-fg);text-decoration:none}
+.langsw a.iconbtn{width:30px;padding:0}
 .langsw a:hover{color:var(--fg);border-color:var(--fg)}
 `
 

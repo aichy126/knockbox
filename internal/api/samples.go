@@ -95,7 +95,7 @@ var samples = []sample{
 		T: map[web.Lang]sampleText{
 			web.LangEN: {
 				Title: "markdown",
-				Desc:  "Tables, lists, quotes and code blocks (with line numbers and highlighting) all render. The body is not part of the push itself — the app fetches it separately — so it can be long.",
+				Desc:  "Tables, lists, quotes, and code blocks (with line numbers and syntax highlighting) all render. The body is fetched separately by the app rather than stuffed into the push payload, so it can be long.",
 				Curl: `curl -H 'Content-Type: application/json' -d '{
   "type": "markdown",
   "title": "This week's spending",
@@ -139,7 +139,7 @@ var samples = []sample{
 		T: map[web.Lang]sampleText{
 			web.LangEN: {
 				Title: "Lists and checklists",
-				Desc:  "Bulleted, numbered and checkable lists all work — good for “what is still left”.",
+				Desc:  "Bulleted, numbered, and checkable lists all work. Good for \"what is still left\" checklists.",
 				Curl: `curl -H 'Content-Type: application/json' -d '{
   "type": "markdown",
   "title": "Before leaving",
@@ -175,7 +175,7 @@ var samples = []sample{
 		T: map[web.Lang]sampleText{
 			web.LangEN: {
 				Title: "Card",
-				Desc:  "An ordered set of key-value pairs — tighter than a table, good for “a few facts about one thing”. style can be ok / warn / error / muted and only colours the value on the right.",
+				Desc:  "An ordered set of key-value pairs, tighter than a table and handy for summarizing a few fields at a glance. style can be ok / warn / error / muted and only colors the value on the right.",
 				Curl: `curl -H 'Content-Type: application/json' -d '{
   "type": "card",
   "title": "This month's phone bill is out",
@@ -286,7 +286,7 @@ var samples = []sample{
 		T: map[web.Lang]sampleText{
 			web.LangEN: {
 				Title: "A notification that updates itself",
-				Desc:  "A new notification carrying the same collapse_id replaces the old one, so the notification centre only ever holds the latest — good for progress and status. Press this button a few times to see it. There is also idem_key for idempotency: a retry carrying the same value does not push twice.",
+				Desc:  "A new notification carrying the same collapse_id replaces the previous one so Notification Center only keeps the latest status, which is useful for progress updates. Press this button a few times to see it. There is also idem_key for idempotency so retries with the same key will not send duplicates.",
 				Curl: `curl -H 'Content-Type: application/json' -d '{
   "title": "Parcel out for delivery",
   "body": "Three stops away",

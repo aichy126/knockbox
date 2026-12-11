@@ -120,6 +120,18 @@ func TestLangSwitch(t *testing.T) {
 	if got := len(Langs()); got != 2 {
 		t.Errorf("现在应当注册了 2 门语言，得到 %d", got)
 	}
+	if !strings.Contains(out, `href="`+RepoURL+`"`) {
+		t.Errorf("公开页右上角工具栏应当包含 GitHub 链接：%s", out)
+	}
+}
+
+func TestGuidePageIncludesGitHubLink(t *testing.T) {
+	for _, lang := range Langs() {
+		html := GuidePage(GuideData{SiteName: "Knockbox", Host: "https://push.example.com", Lang: lang})
+		if !strings.Contains(html, RepoURL) {
+			t.Errorf("%s /docs 页面缺少 GitHub 链接", lang)
+		}
+	}
 }
 
 // uierr 里定义的每一个 code，每门语言都要有对应的句子。
