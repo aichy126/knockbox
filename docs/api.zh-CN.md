@@ -2,8 +2,7 @@
 
 [English](api.md) · **简体中文**
 
-脚本、CI、agent 想给手机发一条通知，需要知道的全部在这里。
-怎么把服务端跑起来见 [deploy.zh-CN.md](deploy.zh-CN.md)。
+本文介绍如何从脚本、CI 流水线、服务器监控或 AI Agent 向手机发送推送消息。服务端部署与运维见 [deploy.zh-CN.md](deploy.zh-CN.md)。
 
 - [开始之前](#开始之前)
 - [发送](#发送)
@@ -19,44 +18,40 @@
 
 ## 开始之前
 
-**频道**相当于群机器人的收件线。每个频道有自己的**发送地址**，而这个地址就是凭据——
-拿到它的人能往这个频道发消息，也只能往这个频道发。频道在 iOS 客户端里建，
-每个频道的页面上有一条能直接粘的 `curl`。
+**频道**类似群机器人的消息通道。每个频道对应一个独立的**发送地址**，地址里的 token 就是发消息的凭证：拿到它的人可以且仅可以往这个频道发消息。频道在 iOS 客户端里创建，进入频道详情页就能直接复制现成的 `curl` 命令。
 
 ```
 https://push.example.com/api/v1/send/<频道 token>
 ```
 
-`push.example.com` 就是你给 `server.external_url` 配的地址。下面所有例子都用它，
-换成你自己的。
+下文示例中的 `push.example.com` 对应配置里的 `server.external_url`，使用时替换成你自己的服务器地址。
 
-频道的**铃声、打扰级别、静音存在服务端**，不在消息里。发送方是一段脚本，
-它无从知道什么对你算急。要区分紧急度就建两个频道，往不同地址发。
+频道的**铃声、提醒级别和静音状态都保存在服务端**，不需要在发消息时传入。发消息的脚本通常不知道当前对你来说有多紧急；如果需要区分紧急程度，建多个频道并往对应地址发送即可。
 
 ## 发送
 
-收四种 Content-Type，标量参数也一律能从 query string 取，所以 `curl` 怎么写都行。
+发送接口支持四种 Content-Type，常见普通字段也可以直接写在 query string 里，怎么方便怎么调。
 
-**整个 body 就是正文**，什么都不用配，收到的是一条纯文本通知：
+**直接把整个 body 当作正文**（默认按纯文本发送，无需额外参数）：
 
 ```bash
 curl -d "磁盘 92%" https://push.example.com/api/v1/send/<token>
 ```
 
-**纯 GET**，给不方便发 POST 的场景：
+**纯 GET 请求**（适合不方便发 POST body 的场景）：
 
 ```bash
 curl "https://push.example.com/api/v1/send/<token>?title=CI&text=构建失败"
 ```
 
-**multipart**，顺带发一张图：
+**multipart 表单**（发消息的同时直接传图）：
 
 ```bash
 curl -F "title=磁盘告警" -F "text=/data 92%" -F "image=@chart.png" \
   https://push.example.com/api/v1/send/<token>
 ```
 
-**JSON**，完整形态：
+**JSON 请求**（支持全部字段）：
 
 ```bash
 curl -H 'Content-Type: application/json' -d '{
@@ -67,73 +62,65 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/<token>
 ```
 
-发送成功返回：
+发送成功时返回：
 
 ```json
 {"code":0,"msg":"success","data":{"uid":"01J…","rev":184,"devices":2,"queued":true}}
 ```
 
-`devices` 是这条消息给你几台设备排了推送，`queued` 是它有没有进推送队列。
-静音的频道照样把消息存下来，并回一个 `"muted":true`——静音是不响，不是不收。
+其中 `devices` 表示本次排入推送队列的设备数，`queued` 表示是否进入推送队列。如果频道处于静音状态，消息仍会正常入库，并在响应里返回 `"muted":true`（静音只会屏蔽推送响铃，不会丢弃消息）。
 
-**正文不进 payload。** payload 只带摘要和消息 id，正文留在库里由 app 去取。
-所以正文可以远超一条通知装得下的长度（上限由 `limit.body_max_kb` 决定，默认 1 MB），
-而且推送永远发得出去——payload 装不下时会逐级降级，直到塞得进去。
+**消息正文不放进 APNs payload。** 推送 payload 只携带摘要和消息 ID，完整正文保存在服务端，由客户端拉取显示。因此正文不受系统通知长度限制（上限由 `limit.body_max_kb` 控制，默认 1 MB）；当 payload 接近长度上限时会自动逐级精简，保证通知能够正常送达。
 
 ### 读响应
 
-**判断成败看 `code`，不要看 HTTP 状态码。** 所有响应是同一个包装，而一个「听懂了但拒绝」
-的请求——附件超限、`reply` 写错——仍然是 HTTP 200，只是 `code` 非零、`msg` 里写着原因。
+**判断发送是否成功请检查 JSON 里的 `code`，不要只看 HTTP 状态码。** 服务端所有接口使用统一的返回结构；像附件超限、参数校验失败或 `reply` 格式错误这类业务拒绝，HTTP 状态码依然是 200，只是 `code` 非零，并在 `msg` 中给出具体原因。
 
-| | HTTP | 响应体 |
+| 情况 | HTTP | 响应体 |
 |---|---|---|
-| 发出去了 | 200 | `{"code":0,"msg":"success","data":{…}}` |
-| 被拒绝 | 200 | `{"code":1,"msg":"<哪里不对>","data":null}` |
-| token 不对或没带 | 401 | `{"code":1,"msg":"invalid channel token"}` |
-| 撞到限流 | 429 | `{"code":1,"msg":"…","data":{"error_code":"…"}}` |
+| 发送成功 | 200 | `{"code":0,"msg":"success","data":{…}}` |
+| 业务拒绝 | 200 | `{"code":1,"msg":"<具体原因>","data":null}` |
+| token 无效或缺失 | 401 | `{"code":1,"msg":"invalid channel token"}` |
+| 触发限流 | 429 | `{"code":1,"msg":"…","data":{"error_code":"…"}}` |
 
-所以在脚本里 `curl -f` 是不够的：
+因此在脚本里只加 `curl -f` 是不够的，建议按下面这样判断：
 
 ```bash
 curl -sS -d "磁盘 92%" https://push.example.com/api/v1/send/<token> \
   | grep -q '"code":0' || echo "发送失败" >&2
 ```
 
-token 不存在和已停用给的是同一句话，这是刻意的——不让调用方用错误信息探测哪些 token 存在。
+对于不存在和已停用的 token，服务端统一返回相同的报错信息，避免外部借报错差异探测有效 token。
 
 ### token 放在哪
 
-路径是最好读的一种写法，此外也收 `Authorization: Bearer <token>`、`token` 请求头、
-`?token=`、以及表单里的 `token` 字段，调用方哪种顺手用哪种。
-`POST /api/v1/send`（路径里不带 token）就是为这几种准备的。
+把 token 放在 URL 路径里最直观；接口同时也支持通过 `Authorization: Bearer <token>`、`token` 请求头、`?token=` 参数或表单 `token` 字段传入。如果不把 token 写在路径里，直接请求 `POST /api/v1/send` 即可。
 
 ## 消息字段
 
-除了「总得有点内容」——标题、正文、附件至少有一样——其余字段都可选。
+除了至少需要提供标题、正文或附件中的任意一项外，其余字段均为可选。
 
-| 字段 | 类型 | 作用 |
+| 字段 | 类型 | 说明 |
 |---|---|---|
 | `title` | string | 通知标题。 |
-| `body` | string | 正文。`text` 是它的别名。 |
-| `type` | string | app 按哪种方式渲染正文：`text`（默认）、`markdown`、`image`、`file`、`link`、`card`。 |
-| `summary` | string | 覆盖自动生成的推送摘要。不填就从正文生成。 |
-| `link` | string | 消息要打开的地址。 |
-| `copy` | string | 给人复制的一段内容——验证码、地址、一条命令。 |
-| `file` | string | 先前上传得到的 `uid`，见[附件](#附件)。 |
-| `items` | array | 卡片的行：`[{"k":"branch","v":"main","style":"ok"}]`。`style` 取 `ok`、`warn`、`error`、`muted`，按给的顺序显示在正文下方。 |
-| `collapse_id` | string | 同一个 id 的消息在锁屏上互相替换，而不是堆叠。 |
-| `idem_key` | string | 同一个键发第二次，返回第一条并带 `"dedup":true`，不会多出一条。重试循环因此是安全的。 |
-| `reply` | object | 要一个答复，见[要一个答复](#要一个答复)。 |
+| `body` | string | 消息正文，也接受 `text` 作为别名。 |
+| `type` | string | 客户端渲染方式：`text`（默认）、`markdown`、`image`、`file`、`link`、`card`。 |
+| `summary` | string | 自定义推送摘要；不填时根据正文自动生成。 |
+| `link` | string | 点击消息时要打开的链接。 |
+| `copy` | string | 提供给用户一键复制的文本（如验证码、地址或命令）。 |
+| `file` | string | 预先上传文件得到的 `uid`，见[附件](#附件)。 |
+| `items` | array | 卡片键值对列表：`[{"k":"branch","v":"main","style":"ok"}]`。`style` 支持 `ok`、`warn`、`error`、`muted`，按顺序显示在正文下方。 |
+| `collapse_id` | string | 相同 `collapse_id` 的通知会在锁屏上互相覆盖，不会重复堆叠。 |
+| `idem_key` | string | 幂等键。重复发送同一个键时，服务端直接返回原消息并附带 `"dedup":true`，不会重复创建，方便调用方安全重试。 |
+| `reply` | object | 请求用户交互回复，见[要一个答复](#要一个答复)。 |
 
-**没有 `sound` / `level` / `priority` 字段**，这是刻意的，原因见[开始之前](#开始之前)。
+接口不提供 `sound`、`level`、`priority` 字段，提醒策略统一在频道维度配置，原因见[开始之前](#开始之前)。
 
-推送摘要从正文生成，而且是**按「给人读」生成的**：代码块整块跳过，表格的竖线换成间隔号，
-分割线丢掉。落在锁屏上的是一句话，不是一段源码——这很重要，因为客户端的通知扩展
-**可能被系统跳过**，跳过时用户能看到的就只有它。
+自动生成的推送摘要会过滤掉 Markdown 噪音：跳过整块代码块，把表格竖线转成间隔号，去掉分割线，确保锁屏通知是一句正常可读的文本。在 iOS 通知扩展被系统跳过时，用户看到的就是这段摘要。
 
 ## 附件
 
-上面那条 multipart 是一步到位的写法。同一张图要发给多个频道时，先传一次：
+上面示例里的 multipart 表单可以一步完成上传和发送。如果同一张图需要发往多个频道，建议先调用上传接口拿到 `uid` 再复用：
 
 ```bash
 curl -F "file=@chart.png" -H "Authorization: Bearer <token>" \
@@ -145,21 +132,17 @@ curl -H 'Content-Type: application/json' \
   https://push.example.com/api/v1/send/<token>
 ```
 
-一步到位那种写法里，文件字段叫 `image` 或 `file` 都行；`/api/v1/upload` 上是 `file`。
+一步发送的 multipart 表单里，文件字段名叫 `image` 或 `file` 均可；单独调用 `/api/v1/upload` 时字段名固定为 `file`。
 
-附件按内容寻址：同样的字节传两次只存一份，最后一条引用它的消息没了才删 blob。
+附件按内容哈希去重存储：相同文件多次上传只保存一份，当最后一条引用它的消息被删除后，底层文件才会被清理。
 
-上限来自 `[storage]`：`max_upload_mb`（默认 20）、`image_max_px`（1600）、
-`thumb_max_px`（600）。图片会被重新编码到这个范围内——通知扩展只有 24MB 内存预算，
-一张原图放不进去。
+大小和尺寸限制读取 `[storage]` 配置：`max_upload_mb`（默认 20）、`image_max_px`（默认 1600）和 `thumb_max_px`（默认 600）。图片会在服务端缩放到限制范围内重新编码，因为 iOS 通知服务扩展只有 24 MB 内存上限，直接拉原图很容易被系统杀掉。
 
-下载地址带签名，`storage.url_ttl`（默认 7 天）后失效，且不认登录态：
-通知扩展要在手机首次解锁前就把图拉下来，那时它未必读得到 Keychain。
+附件下载链接带有短期签名，过期时间由 `storage.url_ttl`（默认 7 天）控制，且不校验登录态。这样设计是因为通知扩展需要在设备首次解锁前就能下载附件，而此时扩展可能无法读取 Keychain。
 
 ## 要一个答复
 
-消息可以要一个答复：点一个选项、勾几个再提交、拖滑块选一个数，或者打一行字。
-人点开通知，在 app 里回一下，服务端把答复 POST 到你给的地址。
+发消息时可以附带交互控件（单选按钮、多选框、滑块或文本输入框）。用户点开通知并在 App 内提交后，服务端会把回复内容 POST 到你指定的回调地址。
 
 ```bash
 curl -H 'Content-Type: application/json' -d '{
@@ -173,35 +156,33 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/<token>
 ```
 
-| `reply` 字段 | 用于 | 含义 |
+| `reply` 字段 | 适用类型 | 说明 |
 |---|---|---|
-| `type` | 全部 | `choice`、`multi`、`number`、`text`。不填时：给了 `options` 就是 `choice`，否则是 `text`。 |
-| `options` | `choice` `multi` | 最多 10 个，每个最长 40 字。按给的顺序显示。 |
-| `webhook` | 全部 | **必填。** 答复往哪里 POST。 |
-| `timeout` | 全部 | 多少秒后不能再回。0 或不填表示一直可以回，最长 30 天。 |
-| `min` `max` `step` | `number` | 滑块的范围，`min` 可以是 0。 |
-| `unit` | `number` | 只用于显示（`°C`、`%`、`分钟`），服务端不解释它。 |
-| `placeholder` | `text` | 输入框里的提示，最长 60 字。 |
-| `required` | 全部 | 默认 `true`。写 `false` 就能空着交——对 `text` 来说，空着交就是「没什么要补充的」。 |
-| `fields` | — | 一次问几件事。见[一次问几件事](#一次问几件事)。 |
+| `type` | 全部 | `choice`、`multi`、`number`、`text`。不填时，传了 `options` 默认为 `choice`，否则为 `text`。 |
+| `options` | `choice`、`multi` | 最多 10 项，每项最长 40 个字符，按传入顺序显示。 |
+| `webhook` | 全部 | **必填。** 接收回复回调的目标 URL。 |
+| `timeout` | 全部 | 回复超时时间（秒）。0 或不填表示不过期，最长支持 30 天。 |
+| `min`、`max`、`step` | `number` | 滑块范围与步长，`min` 可以为 0。 |
+| `unit` | `number` | 仅用于界面展示（如 `°C`、`%`、`分钟`），服务端不做解析。 |
+| `placeholder` | `text` | 输入框占位提示，最长 60 个字符。 |
+| `required` | 全部 | 默认 `true`。设为 `false` 允许留空提交（例如允许备注不填）。 |
+| `fields` | 组合回复 | 一次收集多个字段，见[一次问几件事](#一次问几件事)。 |
 
-`timeout` 不填就一直可以回，只有「不回就会自动发生别的事」才需要设它。
-agent 问一句等回答那种没有默认分支，设了反而会让答案白白作废。
+只有在「超时不回复就会自动执行默认动作」的场景下才需要设置 `timeout`。如果是 AI Agent 发问并等待人工确认，不设 `timeout` 更好，避免用户晚一点看手机时答案已经失效。
 
-**必须给 `webhook`**——没有地址的答复无处可去，与其让人白点一下，不如发送时就报错。
+**`webhook` 为必填项**：如果没填回调地址，用户在手机上点完也没有去处，所以发送时会直接报错拒绝。
 
-人回完之后，你的地址收到：
+用户提交后，你的回调地址会收到如下 JSON：
 
 ```json
 {"uid":"01J…","channel":"…","title":"窗帘 30 秒后自动打开","reply":"不要打开","answers":{"reply":"不要打开"},"replied_at":1726000000}
 ```
 
-`reply` 的类型随形态变：`multi` 是字符串数组，`number` 是数字，其余是字符串。
-`answers` 里用 `"reply"` 这个键放同一个值——同时要处理[一次问几件事](#一次问几件事)的地址，可以只认 `answers`。
+`reply` 的值类型随控件形态变化：`multi` 为字符串数组，`number` 为数值，其余为字符串。`answers` 中会用 `"reply"` 作为键放一份相同的值；如果你的回调端同时需要处理[组合回复](#一次问几件事)，统一只读 `answers` 即可。
 
 ### 一次问几件事
 
-`fields` 让一次答复里有几个控件、一起提交。最常见的是「点一个选项 + 选填一句备注」：
+使用 `fields` 可以在一条消息里组合多个控件一起提交，最常见的用法是「单选决定动作 + 可选备注」：
 
 ```bash
 curl -H 'Content-Type: application/json' -d '{
@@ -216,26 +197,25 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/<token>
 ```
 
-每个控件的字段和单个 `reply` 一样（`type`、`options`、`min`/`max`/`step`/`unit`、`placeholder`、`required`），
-另有可选的 `label`（显示在控件上方的那句问题，最长 60 字；不止一个控件时每个都给一个），以及 `id`：1–32 个字符，只能是 `a-z`、`0-9`、`_`，同一条消息里不能重复。最多 10 个；三个以内读起来还像「回一下」。
-用了 `fields`，`type`、`options` 这些都写在各个控件上，`reply` 上只留 `timeout` 和 `webhook`。
+每个控件支持与单个 `reply` 相同的属性（`type`、`options`、`min`/`max`/`step`/`unit`、`placeholder`、`required`），另外还有两个字段：
+- `label`：显示在控件上方的问题说明（可选，最长 60 字；有多个控件时建议都填）；
+- `id`：控件标识，长度 1-32 个字符，仅允许 `a-z`、`0-9` 和 `_`，同一条消息内不能重复。
 
-回调里是按 `id` 排的 `answers`，没有 `reply`：
+每条消息最多放 10 个控件（实际使用建议控制在 3 个以内，手机上操作更顺手）。使用 `fields` 时，`type`、`options` 等字段都写在各个控件对象里，`reply` 顶层只保留 `timeout` 和 `webhook`。
+
+回调请求体会按 `id` 组装到 `answers` 中，不再包含顶层的 `reply` 字段：
 
 ```json
 {"uid":"01J…","channel":"…","title":"部署到生产环境？","answers":{"action":"暂缓","note":"等测试确认"},"replied_at":1726000000}
 ```
 
-选填的控件没填，`answers` 里**没有这个键**，而不是 `""`。只有一个 `choice` 时点一下就交；其余情况有一颗「提交」按钮。
-回答需要 app 1.2 及以上——更早的版本会显示这条消息，并提示更新后再回复。
+选填控件如果留空，对应的键不会出现在 `answers` 里（不会传 `""`）。如果整条消息只有一个 `choice` 控件，用户点一下选项即刻提交；其他情况会显示「提交」按钮。组合回复需要 iOS 客户端 1.2 及以上版本，旧版本会正常展示消息并提示更新后回复。
 
-一条消息只回一次，先到先得；多台设备之间靠同步看到同一个答案。
-答复**不会**从发送接口回来——那条连接在消息存下的那一刻就结束了，而人可能几分钟后才看手机。
+每条消息只能回复一次，先提交的生效，其余已绑定设备会通过同步看到最终结果。回复内容不会通过最初的发送连接返回（发送接口在消息入库后就会立即结束）。
 
 ### 校验回调
 
-每个回调都带 `X-Knockbox-Signature: sha256=<HMAC-SHA256(请求体, 频道 token)>`。
-动手之前先验它，而且要用常数时间比较：
+每次回调都会带上请求头 `X-Knockbox-Signature: sha256=<HMAC-SHA256(请求体, 频道 token)>`。业务代码处理前应先做签名校验，并使用常数时间比较：
 
 ```python
 import hmac, hashlib
@@ -245,14 +225,13 @@ def verify(raw_body: bytes, header: str, token: str) -> bool:
     return hmac.compare_digest(expected, header or "")
 ```
 
-签的是**原始字节**，要在任何 JSON 解析之前取——重新序列化就变了。
+注意签名计算基于**原始请求体字节**，不要先解析 JSON 再重新序列化去算。
 
-投递最多重试 `reply.webhook_max_attempts` 次（默认 3），退避 5s / 30s / 2m，
-所以你的地址要容忍同一个答复到达两次。`uid` 在重试之间不变，适合当去重键。
+回调失败时最多重试 `reply.webhook_max_attempts` 次（默认 3 次），退避间隔为 5s / 30s / 2m。你的回调接口需要做好幂等处理，可以用不变的 `uid` 作为去重键。
 
 ### 平铺写法
 
-`curl` 一行也能问：
+简单的单选回复也可以用一行 `curl` 的 query 参数直接发起：
 
 ```bash
 curl "https://push.example.com/api/v1/send/<token>?title=窗帘&choices=打开,不要打开&reply_timeout=30&reply_webhook=https://…"
@@ -260,8 +239,7 @@ curl "https://push.example.com/api/v1/send/<token>?title=窗帘&choices=打开,�
 
 ### 回调打到内网地址
 
-公共实例默认不允许把回调发到内网地址（这是 SSRF 面）；自建实例默认允许，
-因为服务器就在你自己的网里，要够得着的正是那些地址。开关是 `reply.public_allow_private`。
+公共实例默认禁止回调访问内网地址，防止 SSRF 风险；自建实例默认允许，方便把回复直接推回局域网内的自动化服务。具体开关由 `reply.public_allow_private` 控制。
 
 ## 一次发给多个频道
 
@@ -272,21 +250,19 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/batch
 ```
 
-**逐条**报告结果，一个坏 token 不会把整批打回——响应里有 `results`、`ok`、`failed`。
-上游一次调用就能打到很多人，而且不需要一把「能写所有频道」的广播凭据。
+接口会**逐条**返回每个 token 的发送结果（响应包含 `results`、`ok`、`failed`），单个无效 token 不会导致整批失败。这样上游一次调用就能通知多人，不需要单独维护一个全局广播 key。
 
-单次最多 200 个频道。
+单次请求最多支持 200 个频道。
 
 ## 接给 AI agent
 
-同一个发送凭据也可以当 [MCP](https://modelcontextprotocol.io) 端点用（streamable HTTP），
-只暴露一件工具：发一条通知。
+同一个频道 token 可以直接作为 [MCP](https://modelcontextprotocol.io)（Streamable HTTP）端点使用，只暴露一个发通知工具。
 
 ```bash
 claude mcp add --transport http knockbox https://push.example.com/mcp/<token>
 ```
 
-用配置文件的客户端填这一段：
+使用 JSON 配置文件的客户端可以这样填：
 
 ```json
 {
@@ -299,72 +275,62 @@ claude mcp add --transport http knockbox https://push.example.com/mcp/<token>
 }
 ```
 
-自己配不了的助手，可以直接把「加一个 MCP 服务器，Streamable HTTP，地址是……」
-这句话连地址发给它。这三种写法在 `/docs` 和频道的发送页上都有，地址已经填好，复制即可。
+如果使用的 AI 助手支持自然语言添加工具，直接告诉它「添加一个 Streamable HTTP 类型的 MCP 服务器」并附上地址即可。以上三种接入方式在服务端的 `/docs` 和 App 的频道页里都已填好当前地址，可以直接复制。
 
-它和 `/api/v1/send` 是同一条路，权限、速率限制、配额完全一样，能执行命令的 agent
-改用它并不多拿到什么。它换来的是三件事：执行不了命令的客户端也能接；带换行和引号的正文
-不必过 shell 转义；工具常驻在 agent 的工具表里，不用先粘一段提示词告诉它有这么个地址。
+MCP 端点底层走的就是 `/api/v1/send` 同一条链路，权限、限流和配额完全一致。相比让 Agent 自己拼 `curl` 命令，用 MCP 的好处有三点：没有命令行能力的客户端也能接入；正文带换行和引号时不用担心 shell 转义出错；工具直接挂在 Agent 的工具列表里，不用每次开新对话都重新贴一遍提示词。
 
 ## 限流与配额
 
-这是两件事，而且同时生效。
+限流和配额是两套独立机制，同时生效。
 
-**限流**是防滥用，**在哪种模式下都生效**，自建也不例外：每个频道 token 每秒
-`limit.send_qps` 条、可攒 `limit.send_burst` 条（默认 20 和 60）。超了返回 `429`。
-泄露的 token 刷不爆数据库。
+**限流**用于防止刷接口，无论自建还是公共模式都默认开启：每个频道 token 每秒允许 `limit.send_qps` 次请求，突发上限为 `limit.send_burst`（默认分别为 20 和 60），超出返回 HTTP `429`。这样即使某个 token 泄露，也不会把数据库打爆。
 
-**配额**只有公共实例才有：`public.max_channels` 是每个成员的频道数上限，
-`public.max_messages_per_day` 是滚动 24 小时内的条数。自建实例没有任何配额。
+**配额**仅在公共实例模式下生效：`public.max_channels` 限制单个成员的频道数量，`public.max_messages_per_day` 限制滚动 24 小时内的发送条数。自建实例没有配额限制。
 
-`limit.body_max_kb`（默认 1 MB）超了是**拒绝，不是截断**——悄悄丢掉消息的后半段，
-比报一个发送方看得见的错更糟。
+单条消息正文超过 `limit.body_max_kb`（默认 1 MB）时会直接返回错误拒绝，不会静默截断，避免发送方误以为完整内容已送达。
 
 ## 命令行
 
-全部是子命令、都有 `-h`；**任何操作都不需要直接改数据库**。
+所有运维操作都封装成了子命令（均支持 `-h` 查看帮助），不需要手动修改 SQLite 数据库：
 
 ```
 knockbox serve                 启动服务
-knockbox user add <name>       建管理员账号（交互式输入密码）
-knockbox user passwd <name>    重设密码
+knockbox user add <name>       创建管理员账号（交互式输入密码）
+knockbox user passwd <name>    重置密码
 knockbox user list             列出账号
-knockbox pair                  签发配对码并在终端打出二维码
+knockbox pair                  签发配对码并在终端打印二维码
 ```
 
-密码默认交互式隐藏输入，也收管道（`echo 's3cret' | knockbox user passwd admin`）。
-用命令行参数传也可以，但那会短暂出现在 `ps` 里。
+密码默认通过交互式终端隐藏输入，也支持标准输入管道（如 `echo 's3cret' | knockbox user passwd admin`）。虽然也支持用命令行参数传入，但这样会在 `ps` 进程列表中短暂暴露密码，不建议在共享机器上使用。
 
 ## 什么是公开契约
 
-`/api/v1` 是：发送，以及 iOS 客户端用的那几个。它们写在这份文档里，不会无故改形状。
+只有 `/api/v1` 下的接口（包括消息发送和 iOS 客户端同步接口）属于对外稳定的公开接口，本文档记录了它们的格式，不会无故做破坏性变更。
 
-`/admin/api/` 下的一切**不是**。它只服务本仓库自带的管理后台，与它共用会话 cookie，
-后台改版它就跟着改。不要基于它开发——要用脚本操作这台服务器，请走 `/api/v1` 或命令行。
+`/admin/api/` 下的所有接口仅服务于本仓库自带的 Web 管理后台，共用后台会话 cookie，会随着后台界面迭代随时调整。请不要基于 `/admin/api/` 做二次开发；如果需要用脚本自动化管理服务器，请使用 `/api/v1` 或命令行子命令。
 
 ## 接口清单
 
-不需要鉴权：
+无需鉴权：
 
-| 方法 | 路径 | 作用 |
+| 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/v1/server` | 服务器名、版本、能力清单。配对前先调它，能分清「地址填错」和「配对码错」。 |
-| `POST` | `/api/v1/pair` | 用配对码换设备 token。按 IP 限流。 |
-| `GET` | `/api/v1/file/:uid` | 下载附件。只认签名，不认登录态。 |
-| `GET` | `/health` | 存活检查，含数据库连通性。 |
+| `GET` | `/api/v1/server` | 返回服务器名称、版本和能力列表。配对前调用它可以区分「地址填错」和「配对码无效」。 |
+| `POST` | `/api/v1/pair` | 用配对码换取设备 token，按 IP 限流。 |
+| `GET` | `/api/v1/file/:uid` | 下载附件，只校验 URL 签名，不校验登录态。 |
+| `GET` | `/health` | 健康检查，包含数据库连通性检查。 |
 
-频道 token —— 只写，只作用于一个频道：
+频道 token（单频道只写）：
 
-| 方法 | 路径 | 作用 |
+| 方法 | 路径 | 说明 |
 |---|---|---|
-| `POST` | `/api/v1/send` | 发送，token 走请求头、query 或表单。 |
-| `POST` `GET` | `/api/v1/send/:token` | 发送，token 在路径里。 |
-| `POST` | `/api/v1/send/batch` | 发给多个频道，逐条报结果。 |
+| `POST` | `/api/v1/send` | 发送消息，token 放在请求头、query 或表单中。 |
+| `POST` `GET` | `/api/v1/send/:token` | 发送消息，token 放在路径里。 |
+| `POST` | `/api/v1/send/batch` | 批量发送到多个频道，逐条返回结果。 |
 | `POST` | `/api/v1/upload` | 上传附件。 |
-| — | `/mcp/:token` | MCP 端点，streamable HTTP。 |
+| `-` | `/mcp/:token` | MCP 端点（Streamable HTTP）。 |
 
-设备 token —— iOS 客户端用的那套。列在这里是为了让你知道客户端能做什么，
-不是邀请你再写一个客户端：
+设备 token（iOS 客户端内部使用的接口，列在这里方便了解服务端能力范围）：
 
 | 方法 | 路径 |
 |---|---|
