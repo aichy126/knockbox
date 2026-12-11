@@ -192,3 +192,18 @@ describe('reply with several fields', () => {
     w.unmount()
   })
 })
+
+describe('GitHub repository links', () => {
+  it('appear in Shell, Login, Overview, and Server settings', async () => {
+    setLang('en')
+    me.value = structuredClone(DATA.me)
+    for (const key of ['Shell', 'Login', 'Overview', 'SettingsServer']) {
+      const [path, loader] = views[key]
+      const w = await render(path, loader)
+      const link = w.find('a[href="https://github.com/aichy126/knockbox"]')
+      expect(link.exists(), `${key} missing GitHub link`).toBe(true)
+      expect(link.attributes('target')).toBe('_blank')
+      w.unmount()
+    }
+  })
+})

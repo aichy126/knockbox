@@ -236,6 +236,7 @@ type AdminSettings struct {
 	InfoURL       string `json:"info_url"`
 	InfoVersion   string `json:"info_version"`
 	InfoMode      string `json:"info_mode"`
+	InfoSource    string `json:"info_source"`
 	CardServer    string `json:"card_server"`
 	CardUsage     string `json:"card_usage"`
 	UsageChannels string `json:"usage_channels"`

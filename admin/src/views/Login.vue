@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { post } from '../api'
 import { me, loadMe, meProbed } from '../store'
-import { mark } from '../icons'
+import { mark, REPO_URL } from '../icons'
+import Icon from '../components/Icon.vue'
 import LangSwitch from '../components/LangSwitch.vue'
 
 const { t } = useI18n()
@@ -55,7 +56,10 @@ async function submit() {
 
 <template>
   <div class="login">
-    <LangSwitch fixed />
+    <div class="top-fixed">
+      <a class="iconbtn" :href="REPO_URL" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><Icon name="github" :size="16" /></a>
+      <LangSwitch />
+    </div>
     <form @submit.prevent="submit">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
         <div class="brand-mark" v-html="mark" />
