@@ -5,8 +5,8 @@
 <h1 align="center">Knockbox</h1>
 
 <p align="center">
-  自建 iOS 消息推送服务端。<br>
-  一条 <code>curl</code> 发出去，手机上就收到 —— 还能让人回一句。
+  可自建的 iOS 双向推送通知服务端。<br>
+  接在脚本、CI、监控或 AI Agent 上，一行 <code>curl</code> 推到手机，需要拍板时直接在手机里点选回复。
 </p>
 
 <p align="center">
@@ -28,27 +28,29 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://aichy126.github.io/miramiao/knockbox/images/arch-zh-dark.svg">
-    <img src="https://aichy126.github.io/miramiao/knockbox/images/arch-zh-light.svg" width="880" alt="你的脚本一条 curl 发到自己的服务器，由它直接推给 Apple 的 APNs，再到你的 iPhone。中间没有中继。">
+    <img src="https://aichy126.github.io/miramiao/knockbox/images/arch-zh-light.svg" width="880" alt="脚本发 curl 到你自己的服务器，直接推给 Apple APNs 再到 iPhone，中间没有中继。">
   </picture>
 </p>
 
-Knockbox 是一个单二进制 + 单 SQLite 文件的自建推送服务端。它存消息、直接推给 Apple
-的服务器、把历史交给 iOS 客户端。中间没有任何中继，也不需要注册账号——服务器是你自己的。
+Knockbox 是一套给个人和开发者用的 iOS 推送通知工具（本仓库为可自部署的服务端，配套免费的 iPhone / iPad 客户端，无广告无内购），适合接在 CI/CD 部署、服务器告警、定时脚本、家庭自动化和 AI Agent 里：
+
+- **跑完或出错时发消息**：一行 `curl` 就能把 Markdown 长文、代码、表格和图片推到手机，不受系统通知字数限制，并自动保存多设备同步的历史记录。
+- **需要拍板时支持直接回复**：发送消息时可以附带单选、多选、滑块或输入框，你在 App 里操作完，服务端会把结果签名 POST 回你的回调地址，让自动化流程继续往下走；同时原生提供 MCP 接口，可直接接给 AI Agent。
+- **轻部署、无第三方中继**：服务端只有一个 Go 二进制文件和一个 SQLite 数据库，不需要额外装数据库或 Redis，放在 VPS、NAS 或树莓派上就能跑，消息直连 Apple APNs，不用注册账号（也提供免注册的公共实例方便先体验）。
 
 <p align="center">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-zh-channels.png" width="252" alt="频道列表，一件事一条线">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-zh-markdown.png" width="252" alt="一条带表格、代码和图片的消息">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-zh-selfhost.png" width="252" alt="服务器是你自己的，推送密钥也是">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-zh-channels.png" width="252" alt="按频道分类的消息列表">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-zh-markdown.png" width="252" alt="支持表格、代码和图片的消息正文">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-zh-selfhost.png" width="252" alt="自建服务端和自定义推送密钥">
 </p>
 
-## 先花一分钟试试
+## 在线体验
 
-公共实例在 <https://knockbox.miramiao.com/>。装好 app 后用手机打开它，就有了自己的收件箱：
-不用注册，也不用密码。它跑的是下面这个镜像，带配额，消息保留 30 天。
+可以先用公共实例试试：<https://knockbox.miramiao.com/>。装好 App 后用手机打开页面就能直接开始用，不用注册和设密码。公共实例跑的就是下面同一个镜像，带基础配额，消息保留 30 天。
 
-想把消息留在自己的机器上，就照下面自己搭一个。
+想把数据留在自己机器上，按下面步骤自己搭一份即可。
 
-## 自己搭一个
+## 快速部署
 
 ```bash
 docker run -d --name knockbox -p 8080:8080 -v knockbox-data:/app/data \
@@ -57,87 +59,66 @@ docker run -d --name knockbox -p 8080:8080 -v knockbox-data:/app/data \
 docker logs knockbox
 ```
 
-第一次启动会建好数据库和一个管理员账号，并把这个账号的用户名和密码打印在日志里
-——只打印这一次。打开 <http://localhost:8080/login> 用它登录，配对设备页会出一个二维码，
-用 iOS 客户端扫一下就接上了。
+首次启动会自动初始化数据库和管理员账号，账号密码只在这次日志里打印一次。打开 <http://localhost:8080/login> 登录后，在设备配对页用 iOS 客户端扫码即可绑定。
 
-**`IGO_SERVER_EXTERNAL_URL` 要填手机真正够得着的地址**，例如 `https://push.example.com`。
-配对链接和附件链接都按它生成，填 `localhost` 只在同一台机器上试的时候有效。
+注意 **`IGO_SERVER_EXTERNAL_URL` 需要填手机实际能访问到的地址**（比如 `https://push.example.com`）。配对链接和附件下载地址都靠它拼出来，填 `localhost` 只能在本机调试。
 
-然后发一条：
+绑定好就能发第一条测试消息：
 
 ```bash
 curl -d "构建失败" https://push.example.com/api/v1/send/<频道 token>
 ```
 
-长期跑的话用仓库里的 [`compose.yaml`](compose.yaml)；每个打过 tag 的版本还会发
-Linux、macOS、Windows、FreeBSD 的预编译二进制。**不需要数据库服务，也不需要 Redis**
-——整个服务就是一个二进制加一个 `.db` 文件。
-→ [部署与运维](docs/deploy.zh-CN.md)
+长期运行可以直接用仓库里的 [`compose.yaml`](compose.yaml)。每个 Release 也会提供 Linux、macOS、Windows、FreeBSD 的预编译二进制。更多配置看 [部署与运维](docs/deploy.zh-CN.md)。
 
-## 它能做什么
+## 主要功能
 
 | | |
 |---|---|
-| **怎么写都能发** | 整个 body 当正文、query string、multipart、JSON 四种都收，标量参数一律也能从 query 取，一行 `curl` 就够。[→](docs/api.zh-CN.md#发送) |
-| **正文没有长度上限** | 正文不进推送 payload，所以能远超一条通知装得下的长度。Markdown、表格、代码、图片。[→](docs/api.zh-CN.md#消息字段) |
-| **可以要一个答复** | 点一个选项、勾几个、拖滑块、或者打一行字。答复由服务端 POST 到你给的地址，带签名。[→](docs/api.zh-CN.md#要一个答复) |
-| **一次调用发给很多人** | `send/batch` 收一组 token 并逐条报结果，不需要一把能写所有频道的广播凭据。[→](docs/api.zh-CN.md#一次发给多个频道) |
-| **给 agent 的接入面** | 同一个凭据也是 MCP 端点（streamable HTTP），只暴露一件工具。[→](docs/api.zh-CN.md#接给-ai-agent) |
-| **一件事一个频道** | 铃声、打扰级别、静音都存在服务端，脚本不必判断什么算急。[→](docs/api.zh-CN.md#开始之前) |
-| **每台设备都有全部历史** | 新设备扫一下码就接上，然后把历史全部拉下来。 |
+| **怎么发都顺手** | 支持纯文本 body、query string、multipart 和 JSON 四种入参，常见字段也可以直接放进 query 里，一行 `curl` 就能发。[详情](docs/api.zh-CN.md#发送) |
+| **长正文不截断** | 消息正文不塞在推送 payload 里，不受 APNs 长度限制，支持 Markdown、表格、代码块和图片附件。[详情](docs/api.zh-CN.md#消息字段) |
+| **支持交互回复** | 可以在消息里带单选、多选、滑块或文本输入框，你在手机上提交后，服务端会把结果签名 POST 到你的回调地址。[详情](docs/api.zh-CN.md#要一个答复) |
+| **批量发送** | `send/batch` 支持传入一组频道 token 一次发送并逐条返回结果，不需要单独签发全局广播 key。[详情](docs/api.zh-CN.md#一次发给多个频道) |
+| **原生支持 MCP** | 拿同一个 token 就能当 MCP 端点（streamable HTTP）接给 AI Agent，只暴露一个发消息工具。[详情](docs/api.zh-CN.md#接给-ai-agent) |
+| **按频道管提醒** | 铃声、提醒级别和静音规则都存在服务端，发消息的脚本不用关心什么情况算紧急。[详情](docs/api.zh-CN.md#开始之前) |
+| **多设备同步历史** | 新设备扫码绑定后会自动拉取完整的历史消息。 |
 
-## 它自带页面
+## 自带 Web 页面
 
-服务端在 `/docs` 上有一份发送说明，地址已经填好，每个例子都带「发这条」按钮。
-公共实例上的那份在 <https://knockbox.miramiao.com/docs>。
-
-<p align="center">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-docs-zh.png" width="760" alt="自带的发送说明页，给出发送地址和可直接运行的 curl 示例">
-</p>
-
-`/login` 后面是一个管理后台：概览、消息搜索、成员和他们的设备、配对，
-以及那些改完不用重启的设置。
+服务端在 `/docs` 自带一份接口说明页，已经填好当前实例的地址，每个示例都能点「发这条」直接测试（可参考公共实例的 <https://knockbox.miramiao.com/docs>）。
 
 <p align="center">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-admin-zh.png" width="760" alt="后台概览：消息数、推送成功率、可推送设备、频道四个数字，下面是最近消息列表">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-docs-zh.png" width="760" alt="自带的发送说明页，含发送地址和可直接运行的 curl 示例">
 </p>
 
-**每一页都是中英双语**，这个后台也是，右上角可以切，后台还会记住你的选择。
-加一门语言就是往 `internal/api/web/locales/` 放一个 JSON 文件——服务端和后台读的是
-同一份，不存在第二份要跟着改。
+访问 `/login` 进入管理后台，包含概览统计、消息搜索、成员与设备管理、扫码配对，以及支持热更新的运行配置。
+
+<p align="center">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-admin-zh.png" width="760" alt="后台概览页，展示消息数、推送成功率、可推送设备、频道统计和最近消息列表">
+</p>
+
+所有页面（包括管理后台）都支持中英双语，右上角切换后会自动记住偏好。新增语言只需往 `internal/api/web/locales/` 加一份 JSON，服务端和后台共用同一套文案文件。
 
 ## 文档
 
 | | |
 |---|---|
-| [**部署与运维**](docs/deploy.zh-CN.md) | Compose、Docker、二进制、源码 · 反向代理 · 升级 · 备份 · 全部配置项 |
-| [**发送与集成**](docs/api.zh-CN.md) | 字段 · 附件 · 答复与回调 · 批量 · MCP · 限流 · 命令行 |
-| [**安全**](SECURITY.zh-CN.md) | 内置的那把 APNs 密钥能碰到什么、碰不到什么，以及怎么报告问题 |
-| [**参与开发**](CONTRIBUTING.zh-CN.md) | 怎么编、怎么测、怎么提一个改动 |
+| [**部署与运维**](docs/deploy.zh-CN.md) | Compose、Docker、二进制、源码编译 · 反向代理 · 升级 · 备份 · 全部配置项 |
+| [**发送与集成**](docs/api.zh-CN.md) | 消息字段 · 附件 · 交互回复与回调 · 批量发送 · MCP · 限流 · 命令行 |
+| [**安全说明**](SECURITY.zh-CN.md) | 内置 APNs 密钥的权限边界与漏洞反馈方式 |
+| [**参与开发**](CONTRIBUTING.zh-CN.md) | 编译、运行测试与提 PR 的说明 |
 
-## 你应该知道的几个取舍
+## 设计取舍与安全边界
 
-这些是选择，不是遗漏。部署前请读完。
+下面几条都是刻意这样设计的，部署前建议先了解清楚：
 
-- **不做端到端加密。** 没有中继，消息只经过你自己的服务器；而服务端还必须存历史、生成
-  推送摘要，这两件事都要求能读明文。自持服务器的前提下，E2E 主要防的是服务器管理员。
-- **服务端长期持有全部明文，默认永久保留。** 完整归档是刻意的：新设备要能拉到全部历史。
-  要设上限就配 `retention.days`。**安全边界就是那台机器。**
-  [→](docs/deploy.zh-CN.md#备份)
-- **仓库里内置了一把公开的 APNs 密钥**，为的是让你不花 $99/年也能自建。它是
-  topic-specific 的——只推得动这一个 app——但它是公开的，要诚实说明的代价是：
-  任何**同时**拿到某台设备 APNs token 的人，都能给那台设备推任意内容。
-  换成你自己的密钥就没有这条路。[→](docs/deploy.zh-CN.md#用你自己的-apns-密钥) ·
-  [SECURITY.zh-CN.md](SECURITY.zh-CN.md)
-- **频道 token 明文存库。** 因为产品要求「在 app 里随时复制 curl」，哈希存储做不到这件事。
-  它是只写凭据、只作用于一个频道、受速率限制，且随时可以轮换。
-- **`/admin/api/*` 不是公开契约。** `/api/v1` 才是。`/admin/api/` 下的一切只服务本仓库
-  自带的后台，后台改版它就跟着改。[→](docs/api.zh-CN.md#什么是公开契约)
+- **不做端到端加密。** 消息只走你自己的服务器，没有第三方中继；同时服务端需要存历史记录和生成推送摘要，必须能读取明文。自托管场景下，端到端加密主要防的是服务器管理员本身。
+- **服务端默认长期保留全部明文历史。** 这是为了方便新设备绑定后拉回完整记录。如果需要自动清理，配置 `retention.days` 即可。数据安全边界就是你部署服务的这台机器，详见[备份与运维](docs/deploy.zh-CN.md#备份)。
+- **仓库内置了一把公开的 APNs 密钥。** 这样你不买 $99/年的苹果开发者账号也能直接自建推送。这把密钥绑定了当前 App 的 topic，推不动别的 App，但代价是任何同时拿到你设备 APNs token 的人都可以给这台设备发推送。如果你介意这一点，可以换成自己的密钥，见[使用自己的 APNs 密钥](docs/deploy.zh-CN.md#用你自己的-apns-密钥)和 [SECURITY.zh-CN.md](SECURITY.zh-CN.md)。
+- **频道 token 明文存库。** 为了能在 App 里随时复制现成的 `curl` 命令，没有做单向哈希。它是单频道只写 token，自带限流，泄露后随时可以重置。
+- **只有 `/api/v1` 保证对外稳定兼容。** `/admin/api/*` 仅给自带的 Web 后台使用，会随后台界面调整随时变动，见[接口兼容性说明](docs/api.zh-CN.md#什么是公开契约)。
 
-**删除是真的删除。** 清空频道走的是物理删除：服务端开着 `secure_delete`，删完还会
-checkpoint WAL 并做增量 vacuum。附件按引用计数管理，最后一条引用它的消息没了才删 blob。
-不承诺的部分：`os.Remove` 之后 SSD 上的物理块因为损耗均衡可能仍然存在，那不是应用层能保证的事。
+关于删除行为：清空频道走的是物理删除，SQLite 开启了 `secure_delete`，删完会执行 WAL checkpoint 和增量 vacuum；附件按引用计数清理，最后一条引用它的消息删除后才会移除文件。不过应用层无法保证 SSD 底层因损耗均衡残留的物理块数据。
 
 ## 许可
 

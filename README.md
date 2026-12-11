@@ -5,8 +5,8 @@
 <h1 align="center">Knockbox</h1>
 
 <p align="center">
-  Self-hosted push notifications for iOS.<br>
-  Send a message with one <code>curl</code>, get it on your phone — and get an answer back.
+  Self-hosted two-way push notifications for iOS.<br>
+  Wire it into scripts, CI, monitoring, or AI agents: send to your phone with one <code>curl</code>, and reply directly from the app when something needs your call.
 </p>
 
 <p align="center">
@@ -28,29 +28,29 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://aichy126.github.io/miramiao/knockbox/images/arch-en-dark.svg">
-    <img src="https://aichy126.github.io/miramiao/knockbox/images/arch-en-light.svg" width="880" alt="Your script sends one curl to your own server, which pushes through Apple's APNs to your iPhone. There is no relay in between.">
+    <img src="https://aichy126.github.io/miramiao/knockbox/images/arch-en-light.svg" width="880" alt="Your script sends one curl to your own server, which pushes through Apple APNs to your iPhone with no relay in between.">
   </picture>
 </p>
 
-Knockbox is one Go binary and one SQLite file. It stores your messages, pushes them
-straight to Apple's servers, and serves the history to the iOS app. There is no relay
-in between and no account to sign up for — the server is yours.
+Knockbox is a push notification tool for individuals and developers (this repo is the self-hostable server, paired with a free iPhone and iPad app with no ads or IAP). It fits right into CI/CD pipelines, server alerts, cron jobs, home automation, and AI agents:
+
+- **Get notified when jobs finish or break:** Send long Markdown text, code blocks, tables, and images to your phone with a single `curl`, without APNs body-size limits, with full history synced across your devices.
+- **Reply when a workflow needs your approval:** Attach buttons, checkboxes, sliders, or text inputs to a message. Once you respond in the app, the server POSTs a signed callback to your webhook so your script can continue. It also exposes a built-in MCP endpoint for AI agents.
+- **Lightweight and direct:** The server is a single Go binary and one SQLite file (no external database or Redis). Run it on a VPS, NAS, or Raspberry Pi; messages go straight from your server to Apple APNs with no third-party relay and no account registration. There is also a no-signup public instance if you want to try it first.
 
 <p align="center">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-en-channels.png" width="252" alt="A channel list, one line per thing being watched">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-en-markdown.png" width="252" alt="A message rendered with a table, code and an image">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-en-selfhost.png" width="252" alt="The server and the push key both belong to you">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-en-channels.png" width="252" alt="Channel list grouped by source">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-en-markdown.png" width="252" alt="Message rendered with a table, code block, and image">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/shot-en-selfhost.png" width="252" alt="Self-hosted server and custom APNs key support">
 </p>
 
-## Try it in a minute
+## Try it online
 
-There is a public instance at <https://knockbox.miramiao.com/>. Open it on your iPhone
-with the app installed and you have your own inbox: no sign-up, no password. It runs
-the same image as below, with quotas and a 30-day retention.
+You can test the public instance at <https://knockbox.miramiao.com/>. Install the iOS app and open that page on your phone to get started right away with no sign-up or password. It runs the same image as below, with basic quotas and 30-day retention.
 
-To keep your messages on your own hardware, run the server yourself.
+To keep your messages on your own machine, deploy your own server below.
 
-## Run your own
+## Quick start
 
 ```bash
 docker run -d --name knockbox -p 8080:8080 -v knockbox-data:/app/data \
@@ -59,96 +59,66 @@ docker run -d --name knockbox -p 8080:8080 -v knockbox-data:/app/data \
 docker logs knockbox
 ```
 
-The first start creates the database and an admin account, and prints that account's
-username and password in the log — once, and nowhere else. Open
-<http://localhost:8080/login>, sign in, and the pairing page shows a QR code to scan
-with the iOS app.
+On first start, Knockbox creates the database and an initial admin account, printing its credentials in the log once. Sign in at <http://localhost:8080/login>, open the pairing page, and scan the QR code with the iOS app.
 
-**Set `IGO_SERVER_EXTERNAL_URL` to the address your phone will actually reach**, for
-example `https://push.example.com`. It goes into pairing links and attachment URLs, so
-`localhost` works only while you are testing on the same machine.
+Make sure **`IGO_SERVER_EXTERNAL_URL` is set to an address your phone can actually reach** (for example `https://push.example.com`). Pairing links and attachment URLs are built from it, so `localhost` only works for local testing on the same machine.
 
-Then send something:
+Then send a test message:
 
 ```bash
 curl -d "build failed" https://push.example.com/api/v1/send/<channel-token>
 ```
 
-There is a [`compose.yaml`](compose.yaml) for anything longer-lived, and prebuilt
-binaries for Linux, macOS, Windows and FreeBSD on every tagged release.
-**No database server, no Redis** — the whole thing is a binary and a `.db` file.
-→ [Running your own server](docs/deploy.md)
+For long-term setups, use the included [`compose.yaml`](compose.yaml). Each release also includes prebuilt binaries for Linux, macOS, Windows, and FreeBSD. See [Running your own server](docs/deploy.md) for full deployment details.
 
-## What it does
+## Key features
 
 | | |
 |---|---|
-| **Send however you like** | Plain body, query string, multipart or JSON — every field also works from the query string, so a one-line `curl` is enough. [→](docs/api.md#sending) |
-| **Bodies without a length limit** | The body is not in the push payload, so it can be far longer than a notification allows. Markdown, tables, code, images. [→](docs/api.md#message-fields) |
-| **Ask for an answer** | Buttons to tap, checkboxes, a slider, or a field to type in. The answer is POSTed to a URL you provide, signed. [→](docs/api.md#asking-for-an-answer) |
-| **One call, many people** | `send/batch` takes a list of tokens and reports per-token results — no broadcast credential needed. [→](docs/api.md#sending-to-many-channels-at-once) |
-| **An endpoint for agents** | The same credential is an MCP endpoint over streamable HTTP, exposing one tool. [→](docs/api.md#handing-it-to-an-ai-agent) |
-| **A channel per thing** | Sound, interruption level and mute live on the server, so a script never has to decide what counts as urgent. [→](docs/api.md#before-you-start) |
-| **Every device, the whole history** | A new device pairs by scanning a code and pulls everything. |
+| **Flexible input formats** | Accepts plain text body, query string, multipart, or JSON. Scalar fields also work in the query string, so a one-line `curl` is enough. [Details](docs/api.md#sending) |
+| **No body length limit** | Message bodies are fetched from your server rather than crammed into the APNs payload, supporting Markdown, tables, code blocks, and image attachments. [Details](docs/api.md#message-fields) |
+| **Interactive replies** | Attach single-choice buttons, multi-select checkboxes, sliders, or text fields. Your response is signed and POSTed to your callback URL. [Details](docs/api.md#asking-for-an-answer) |
+| **Batch sending** | `send/batch` accepts a list of channel tokens and reports per-token results, without requiring a global broadcast key. [Details](docs/api.md#sending-to-many-channels-at-once) |
+| **Built-in MCP support** | The same channel token works as a streamable HTTP MCP endpoint for AI agents, exposing a single send tool. [Details](docs/api.md#handing-it-to-an-ai-agent) |
+| **Per-channel alert rules** | Sound, interruption level, and mute settings live on the server, so scripts do not need to manage urgency logic. [Details](docs/api.md#before-you-start) |
+| **Multi-device history sync** | Pair a new device by scanning a QR code and it pulls the full message history automatically. |
 
-## It comes with its own pages
+## Built-in web pages
 
-The server serves a sending guide at `/docs` — with your address already filled in and
-a "send this one" button on every example. The public instance's copy is at
-<https://knockbox.miramiao.com/docs>.
+The server hosts an interactive sending guide at `/docs` with your instance URL pre-filled and a "send this one" button on each example (see the public instance at <https://knockbox.miramiao.com/docs>).
 
 <p align="center">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-docs-en.png" width="760" alt="The built-in sending guide, showing a send address and ready-to-run curl examples">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-docs-en.png" width="760" alt="Built-in sending guide with pre-filled URL and ready-to-run curl examples">
 </p>
 
-Behind `/login` there is an admin interface: an overview, message search, members and
-their devices, pairing, and the settings that take effect without a restart.
+Sign in at `/login` for the admin panel: overview metrics, message search, members and devices, QR pairing, and runtime settings that apply without a restart.
 
 <p align="center">
-  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-admin-en.png" width="760" alt="The admin overview: counters for messages, push success rate, reachable devices and channels, with a list of recent messages">
+  <img src="https://aichy126.github.io/miramiao/knockbox/images/web-admin-en.png" width="760" alt="Admin overview showing message counts, push delivery rate, reachable devices, channels, and recent messages">
 </p>
 
-Every page, this interface included, is English and Chinese, switchable from the top
-right; the admin interface remembers the choice. Adding a language is adding one JSON
-file to `internal/api/web/locales/` — the server and the admin interface read the same
-one, so there is no second copy to keep in step.
+All web pages (including the admin panel) support English and Chinese from the top-right switcher, and the admin panel remembers your preference. To add another language, drop a JSON file into `internal/api/web/locales/`; both the server and admin UI share the same locale files.
 
 ## Documentation
 
 | | |
 |---|---|
-| [**Running your own server**](docs/deploy.md) | Compose, Docker, binaries, source · reverse proxy · upgrades · backups · every setting |
-| [**Sending and integrating**](docs/api.md) | Fields · attachments · answers and callbacks · batch · MCP · limits · CLI |
-| [**Security**](SECURITY.md) | What the embedded APNs key can and cannot reach, and how to report a problem |
-| [**Contributing**](CONTRIBUTING.md) | How to build, test and propose a change |
+| [**Running your own server**](docs/deploy.md) | Compose, Docker, binaries, source · reverse proxy · upgrades · backups · configuration |
+| [**Sending and integrating**](docs/api.md) | Fields · attachments · replies and callbacks · batch · MCP · rate limits · CLI |
+| [**Security**](SECURITY.md) | Scope of the embedded APNs key and how to report vulnerabilities |
+| [**Contributing**](CONTRIBUTING.md) | Building, running tests, and opening pull requests |
 
-## Trade-offs you should know about
+## Design trade-offs and security boundaries
 
-These are choices, not omissions. Read them before you deploy.
+A few intentional design decisions worth knowing before you deploy:
 
-- **No end-to-end encryption.** There is no relay, so messages only ever touch your own
-  server — which also has to store them and generate push summaries, both of which need
-  the plaintext. E2E here would mainly protect you from your own administrator.
-- **Everything is kept in plaintext, forever by default.** Full archive is the point:
-  new devices pull the whole history. Set `retention.days` for a limit. The security
-  boundary is that machine. [→](docs/deploy.md#backups)
-- **A public APNs key is embedded in this repository**, so that you can self-host
-  without an Apple developer account. It is topic-specific — it can only push to this
-  app — but it is public, and the honest consequence is that anyone who also obtains a
-  device's APNs token could push to that device. Use your own key to remove that
-  exposure. [→](docs/deploy.md#using-your-own-apns-key) · [SECURITY.md](SECURITY.md)
-- **Channel tokens are stored in plaintext**, because the app shows you a
-  ready-to-paste `curl` line and hashing would make that impossible. They are
-  write-only, scoped to one channel, rate-limited, and can be rotated at any time.
-- **`/admin/api/*` is not a public contract.** `/api/v1` is. Everything under
-  `/admin/api/` serves the admin interface that ships here and will change whenever it
-  does. [→](docs/api.md#what-is-a-public-contract)
+- **No end-to-end encryption.** There is no third-party relay, so messages only pass through your own server. The server also needs plaintext to store history and build push previews. In a self-hosted setup, E2E mainly protects against the server administrator.
+- **Plaintext history is kept indefinitely by default.** This lets newly paired devices pull the full archive. If you want automatic cleanup, set `retention.days`. Your security boundary is the host running Knockbox. [Backups](docs/deploy.md#backups)
+- **A public APNs key is bundled in this repo.** This lets you self-host without paying for an Apple Developer Program membership. The key is topic-specific (it can only push to this app), but because it is public, anyone who also obtains a device's APNs token could send pushes to that device. Swap in your own key to eliminate that exposure. [Using your own APNs key](docs/deploy.md#using-your-own-apns-key) · [SECURITY.md](SECURITY.md)
+- **Channel tokens are stored in plaintext.** This allows the app to display a ready-to-copy `curl` command at any time, which one-way hashing would prevent. Each token is write-only, scoped to a single channel, rate-limited, and can be rotated at any time.
+- **Only `/api/v1` is a stable public API.** Endpoints under `/admin/api/*` exist solely for the bundled admin UI and may change alongside it. [API compatibility](docs/api.md#what-is-a-public-contract)
 
-**Deleting is real deleting.** Clearing a channel physically removes the rows: the
-server runs with `secure_delete`, then checkpoints the WAL and vacuums. Attachments are
-reference-counted and the blob goes when the last message referencing it does. What
-this does not promise is that the bytes are gone from an SSD — wear levelling is below
-the application layer.
+Regarding deletion: clearing a channel physically deletes rows with SQLite `secure_delete` enabled, followed by a WAL checkpoint and incremental vacuum. Attachments are reference-counted and removed once the last referencing message is deleted. Note that application-level deletion cannot guarantee physical flash blocks are immediately wiped under SSD wear leveling.
 
 ## Licence
 
