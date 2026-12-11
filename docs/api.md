@@ -2,8 +2,7 @@
 
 **English** · [简体中文](api.zh-CN.md)
 
-Everything a script, a CI job or an agent needs to push a message to a phone.
-For installing and running the server, see [deploy.md](deploy.md).
+This guide covers everything a script, CI job, monitoring tool, or AI agent needs to send push notifications to your phone. For installing and operating the server, see [deploy.md](deploy.md).
 
 - [Before you start](#before-you-start)
 - [Sending](#sending)
@@ -19,48 +18,40 @@ For installing and running the server, see [deploy.md](deploy.md).
 
 ## Before you start
 
-A **channel** is an inbox line, like a group chat bot. Each one has its own
-**send address**, and that address is the credential — anyone holding it can send to
-that channel and nothing else. Create channels in the iOS app; each channel's page
-shows a ready-to-paste `curl` line.
+A **channel** works like an incoming webhook inbox. Each channel has its own **send URL**, and the token inside that URL is the write-only credential for that channel: anyone with the URL can send to that channel and nothing else. Create channels in the iOS app; each channel page includes a ready-to-copy `curl` command.
 
 ```
 https://push.example.com/api/v1/send/<channel-token>
 ```
 
-`push.example.com` is whatever you set `server.external_url` to. Every example below
-uses that address; replace it with yours.
+In all examples below, `push.example.com` stands for your `server.external_url`. Replace it with your own server address.
 
-A channel's **sound, interruption level and mute switch live on the server**, not in
-the message. A sender is a script — it cannot know what counts as urgent to you. If
-some messages should wake you at night and others should not, make two channels and
-send to different addresses.
+A channel's **sound, interruption level, and mute state live on the server**, not in the message payload. A sending script usually does not know how urgent something is to you right now. If some alerts should wake you up and others should stay quiet, create separate channels and send to the matching URL.
 
 ## Sending
 
-Four content types are accepted, and every scalar field can also come from the query
-string, so `curl` works however you write it.
+The send endpoint accepts four content types, and scalar fields can also be passed in the query string, so you can call it however is easiest in your script.
 
-**The whole body is the message.** Nothing to configure, arrives as plain text:
+**Raw request body as plain text** (no extra parameters required):
 
 ```bash
 curl -d "disk at 92%" https://push.example.com/api/v1/send/<token>
 ```
 
-**Query string**, for things that cannot POST a body:
+**Plain GET request** (useful when a caller cannot send a POST body):
 
 ```bash
 curl "https://push.example.com/api/v1/send/<token>?title=CI&text=build+failed"
 ```
 
-**Multipart**, when there is a file to go with it:
+**Multipart form** (send a message with an image in one request):
 
 ```bash
 curl -F "title=Disk alert" -F "text=/data at 92%" -F "image=@chart.png" \
   https://push.example.com/api/v1/send/<token>
 ```
 
-**JSON**, for everything else:
+**JSON** (supports all fields):
 
 ```bash
 curl -H 'Content-Type: application/json' -d '{
@@ -71,83 +62,65 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/<token>
 ```
 
-A successful send returns:
+A successful request returns:
 
 ```json
 {"code":0,"msg":"success","data":{"uid":"01J…","rev":184,"devices":2,"queued":true}}
 ```
 
-`devices` is how many of your devices the push was queued for, `queued` whether it
-went to the push worker at all. A muted channel stores the message and answers
-`"muted":true` — muting silences the phone, it does not drop the message.
+`devices` is the number of devices queued for push delivery, and `queued` indicates whether a push job was enqueued. Sending to a muted channel still stores the message and returns `"muted":true` (muting silences notifications without dropping messages).
+
+**The message body is not stuffed into the APNs payload.** The push payload only carries a short summary and the message ID, while the full body stays on your server and is fetched by the app. That removes APNs notification length limits (the server limit is `limit.body_max_kb`, 1 MB by default), and if the push payload gets close to the APNs limit it degrades step by step so the alert still goes through.
 
 ### Reading the response
 
-**Check `code`, not the HTTP status.** Every response is wrapped the same way, and a
-request that was understood but refused — an oversized attachment, a malformed `reply`
-— still comes back as HTTP 200 with a non-zero `code` and the reason in `msg`.
+**Check `code` in the JSON body rather than relying only on the HTTP status code.** Every endpoint uses the same response wrapper. Valid HTTP requests that are rejected for business reasons (such as an oversized attachment or an invalid `reply` object) still return HTTP 200 with a non-zero `code` and the reason in `msg`.
 
-| | HTTP | Body |
+| Outcome | HTTP | Body |
 |---|---|---|
 | Sent | 200 | `{"code":0,"msg":"success","data":{…}}` |
-| Refused | 200 | `{"code":1,"msg":"<what was wrong>","data":null}` |
-| Bad or missing token | 401 | `{"code":1,"msg":"invalid channel token"}` |
+| Refused | 200 | `{"code":1,"msg":"<reason>","data":null}` |
+| Invalid or missing token | 401 | `{"code":1,"msg":"invalid channel token"}` |
 | Rate limited | 429 | `{"code":1,"msg":"…","data":{"error_code":"…"}}` |
 
-In a shell, that means `curl -f` is not enough:
+Because of that, `curl -f` alone is not enough in shell scripts:
 
 ```bash
 curl -sS -d "disk at 92%" https://push.example.com/api/v1/send/<token> \
   | grep -q '"code":0' || echo "send failed" >&2
 ```
 
-A missing and a disabled token give the same sentence on purpose, so the error cannot
-be used to probe which tokens exist.
+Non-existent and disabled tokens return the exact same error message so callers cannot probe for valid tokens.
 
 ### Where the token goes
 
-The path is the readable form, but the token is also accepted as
-`Authorization: Bearer <token>`, as a `token` header, as `?token=`, or as a `token`
-form field — whichever your caller finds easiest. `POST /api/v1/send` (no token in the
-path) exists for exactly that.
-
-**The body is not in the push payload.** The payload carries a summary and an id; the
-body stays in the database and the app fetches it. That is why a body can be far
-longer than a notification allows — up to `limit.body_max_kb`, 1 MB by default — and
-why a push can always be sent: the payload degrades until it fits.
+Putting the token in the URL path is usually the most readable option. The server also accepts it via `Authorization: Bearer <token>`, a `token` header, `?token=`, or a `token` form field. Use `POST /api/v1/send` (without a token in the path) when passing the token in one of those ways.
 
 ## Message fields
 
-Every field is optional except that a message needs *something* — a title, a body or
-a file.
+Every field is optional as long as the message includes at least one of `title`, `body`, or a file attachment.
 
-| Field | Type | What it does |
+| Field | Type | Description |
 |---|---|---|
-| `title` | string | The notification title. |
-| `body` | string | The message itself. `text` is accepted as an alias. |
-| `type` | string | How the app renders the body: `text` (default), `markdown`, `image`, `file`, `link`, `card`. |
-| `summary` | string | Overrides the auto-generated push summary. Generated from the body when omitted. |
-| `link` | string | A URL the message opens. |
-| `copy` | string | A string the app offers to copy — a code, an address, a command. |
-| `file` | string | The `uid` of something uploaded earlier. See [Attachments](#attachments). |
-| `items` | array | Rows of a card: `[{"k":"branch","v":"main","style":"ok"}]`. `style` is one of `ok`, `warn`, `error`, `muted`. Rendered under the body, in the order given. |
-| `collapse_id` | string | Messages sharing one id replace each other on the lock screen instead of stacking. |
-| `idem_key` | string | Send the same key twice and the second call returns the first message with `"dedup":true` instead of creating another. Retry loops become safe. |
-| `reply` | object | Asks the person to answer. See [Asking for an answer](#asking-for-an-answer). |
+| `title` | string | Notification title. |
+| `body` | string | Message body (`text` is accepted as an alias). |
+| `type` | string | Rendering mode in the app: `text` (default), `markdown`, `image`, `file`, `link`, or `card`. |
+| `summary` | string | Custom push summary. Generated from `body` when omitted. |
+| `link` | string | URL opened from the message. |
+| `copy` | string | Text offered for one-tap copy in the app (such as a verification code, URL, or command). |
+| `file` | string | The `uid` returned by an earlier upload. See [Attachments](#attachments). |
+| `items` | array | Card key-value rows: `[{"k":"branch","v":"main","style":"ok"}]`. `style` can be `ok`, `warn`, `error`, or `muted`, rendered below the body in the order provided. |
+| `collapse_id` | string | Messages with the same ID replace each other on the lock screen instead of stacking. |
+| `idem_key` | string | Idempotency key. Sending the same key again returns the original message with `"dedup":true` instead of creating a duplicate, making retries safe. |
+| `reply` | object | Request an interactive reply. See [Asking for an answer](#asking-for-an-answer). |
 
-There is no `sound`, `level` or `priority` field, by design — see
-[Before you start](#before-you-start).
+There are no `sound`, `level`, or `priority` fields on the message; alert rules belong on the channel (see [Before you start](#before-you-start)).
 
-The push summary is generated from the body, and generated to be *read*: code fences
-are dropped whole, table pipes become separators, and rules disappear. What lands on
-the lock screen is a sentence, not markup — which matters because the app's
-notification extension can be skipped by the system, and then the summary is all
-there is.
+When `summary` is omitted, the server builds a readable summary from `body`: code blocks are stripped, table pipes become separators, and horizontal rules are removed. This matters because iOS can occasionally skip the notification service extension, leaving the summary as the only text shown on the lock screen.
 
 ## Attachments
 
-The multipart form above is the one-step version. To send the same image to several
-channels, upload it once:
+The multipart example above uploads and sends in one step. If you need to send the same image to multiple channels, upload it once first and reuse the returned `uid`:
 
 ```bash
 curl -F "file=@chart.png" -H "Authorization: Bearer <token>" \
@@ -159,25 +132,17 @@ curl -H 'Content-Type: application/json' \
   https://push.example.com/api/v1/send/<token>
 ```
 
-In the one-step multipart form the field may be called `image` or `file`; on
-`/api/v1/upload` it is `file`.
+In the one-step multipart endpoint, the file field can be named `image` or `file`. On `/api/v1/upload`, the field name is `file`.
 
-Uploads are content-addressed: the same bytes uploaded twice are stored once, and the
-blob is removed when the last message referencing it is gone.
+Uploads are content-addressed: uploading identical bytes twice stores a single copy, and the blob is deleted once the last message referencing it is removed.
 
-Limits come from `[storage]`: `max_upload_mb` (20 by default), `image_max_px` (1600)
-and `thumb_max_px` (600). Images are re-encoded to those bounds — the notification
-extension has a 24 MB memory budget, and a full-resolution photo does not fit in it.
+Size and dimension limits come from `[storage]`: `max_upload_mb` (20 by default), `image_max_px` (1600), and `thumb_max_px` (600). Images are resized and re-encoded within those bounds because the iOS notification service extension only has a 24 MB memory budget and cannot load full-resolution originals.
 
-Download URLs are signed and expire after `storage.url_ttl` (7 days). They carry no
-session, because the notification extension has to fetch the image before the phone
-is first unlocked, when it cannot reliably read the Keychain.
+Download URLs are signed and expire after `storage.url_ttl` (7 days by default), with no login session required. This allows the notification extension to download attachments before the phone's first unlock, when Keychain access may not be available.
 
 ## Asking for an answer
 
-A message can ask for an answer: buttons to tap, checkboxes to pick several, a slider
-for a number, or a field to type in. The person opens the notification, answers in the
-app, and the server POSTs their answer to a URL you provide.
+Messages can include interactive reply controls: single-choice buttons, multi-select checkboxes, a numeric slider, or a text field. When you respond in the app, the server POSTs the result to your callback URL.
 
 ```bash
 curl -H 'Content-Type: application/json' -d '{
@@ -191,39 +156,33 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/<token>
 ```
 
-| `reply` field | Applies to | Meaning |
+| `reply` field | Applies to | Description |
 |---|---|---|
-| `type` | all | `choice`, `multi`, `number` or `text`. Omitted, it is `choice` when `options` is present and `text` otherwise. |
-| `options` | `choice`, `multi` | Up to 10, each up to 40 characters. Shown in the order given. |
-| `webhook` | all | **Required.** Where the answer is POSTed. |
-| `timeout` | all | Seconds until the message stops being answerable. 0 or omitted means no limit; maximum 30 days. |
-| `min`, `max`, `step` | `number` | Range of the slider. `min` may be 0. |
-| `unit` | `number` | Display only — `°C`, `%`, `min`. The server never interprets it. |
-| `placeholder` | `text` | Hint shown in the empty field, up to 60 characters. |
-| `required` | all | Defaults to `true`. With `false` the answer may be left empty — for `text`, an empty answer means "nothing to add". |
-| `fields` | — | Several questions in one reply. See [Several questions in one reply](#several-questions-in-one-reply). |
+| `type` | all | `choice`, `multi`, `number`, or `text`. Defaults to `choice` if `options` is provided, otherwise `text`. |
+| `options` | `choice`, `multi` | Up to 10 options, each up to 40 characters, shown in the order given. |
+| `webhook` | all | **Required.** Destination URL for the reply callback. |
+| `timeout` | all | Seconds before the reply expires. `0` or omitted means no expiration (maximum 30 days). |
+| `min`, `max`, `step` | `number` | Slider range and step (`min` can be 0). |
+| `unit` | `number` | Display label only (such as `°C`, `%`, or `min`); the server does not interpret it. |
+| `placeholder` | `text` | Input placeholder text, up to 60 characters. |
+| `required` | all | Defaults to `true`. Set to `false` to allow submitting an empty value (for example, an optional note). |
+| `fields` | multi-field | Ask multiple questions in one reply. See [Several questions in one reply](#several-questions-in-one-reply). |
 
-Leave `timeout` out unless something happens by itself when the time is up. An agent
-asking a question and waiting has no default branch; a limit there only throws the
-answer away.
+Only set `timeout` when a default action will happen automatically if nobody responds. For an AI agent waiting on human input with no fallback action, leaving `timeout` unset avoids expiring a late reply.
 
-`webhook` is required because an answer with nowhere to go is worse than an error at
-send time — someone will have tapped that button for nothing.
+**`webhook` is required.** Without a callback URL, a submitted answer would have nowhere to go, so the send request fails immediately instead of showing a dead control in the app.
 
-Once they answer, your endpoint receives:
+When answered, your webhook receives:
 
 ```json
 {"uid":"01J…","channel":"…","title":"Curtains open in 30 seconds","reply":"Keep closed","answers":{"reply":"Keep closed"},"replied_at":1726000000}
 ```
 
-`reply` is a string, an array of strings for `multi`, and a number for `number`.
-`answers` carries the same value under the key `"reply"`, so an endpoint that also
-handles [several questions](#several-questions-in-one-reply) can read only `answers`.
+The type of `reply` matches the control: a string array for `multi`, a number for `number`, and a string otherwise. `answers` includes the same value under the `"reply"` key, so a webhook that also handles [multi-field replies](#several-questions-in-one-reply) can just read `answers`.
 
 ### Several questions in one reply
 
-`fields` puts several controls in one reply, submitted together — typically a choice
-plus an optional note:
+Use `fields` to group multiple controls into a single submission, such as a decision button plus an optional note:
 
 ```bash
 curl -H 'Content-Type: application/json' -d '{
@@ -238,30 +197,25 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/<token>
 ```
 
-Each field takes the same keys as a single `reply` (`type`, `options`, `min`/`max`/`step`/`unit`,
-`placeholder`, `required`), an optional `label` — the question shown above it, up to 60 characters;
-give every field one when there is more than one — and an `id`: 1–32 characters of `a-z`, `0-9` and `_`, unique within
-the message. Up to 10 fields; three or fewer still reads like a quick reply. With `fields`,
-put `type`, `options` and the rest on each field — only `timeout` and `webhook` stay on `reply`.
+Each entry in `fields` accepts the same keys as a single `reply` (`type`, `options`, `min`/`max`/`step`/`unit`, `placeholder`, `required`), plus:
+- `label`: optional prompt shown above the control (up to 60 characters; recommended whenever there is more than one field).
+- `id`: 1 to 32 characters of `a-z`, `0-9`, and `_`, unique within the message.
 
-The callback has `answers` keyed by `id`, and no `reply`:
+Up to 10 fields are allowed (keeping it to 3 or fewer works best on a phone). When using `fields`, put `type`, `options`, and other control settings on each field, and keep only `timeout` and `webhook` at the top level of `reply`.
+
+The callback payload populates `answers` keyed by `id`, without a top-level `reply` field:
 
 ```json
 {"uid":"01J…","channel":"…","title":"Deploy to prod?","answers":{"action":"Hold","note":"waiting on QA sign-off"},"replied_at":1726000000}
 ```
 
-An optional field left empty is **absent** from `answers`, not `""`. A lone `choice` is
-answered with one tap; any other reply shows a Submit button. Answering needs app 1.2 or
-later — earlier versions show the message with a note to update.
+If an optional field is left blank, its key is omitted from `answers` rather than sent as `""`. A single `choice` control submits immediately on tap; all other reply layouts show a Submit button. Multi-field replies require iOS app version 1.2 or later (older versions display the message and prompt to update before replying).
 
-A message is answered once, first answer wins; other devices see that same answer
-through sync. The answer does **not** come back on the send connection — that one ends
-when the message is stored, and the person may look at their phone minutes later.
+Each message can only be answered once (first submission wins), and the answered state syncs to all paired devices. Replies are never returned over the original send HTTP connection, which closes as soon as the message is stored.
 
 ### Verifying the callback
 
-Every callback carries `X-Knockbox-Signature: sha256=<HMAC-SHA256(body, channel token)>`.
-Verify it before acting, and compare in constant time:
+Every callback includes `X-Knockbox-Signature: sha256=<HMAC-SHA256(body, channel token)>`. Verify the signature using a constant-time comparison before taking action:
 
 ```python
 import hmac, hashlib
@@ -271,15 +225,13 @@ def verify(raw_body: bytes, header: str, token: str) -> bool:
     return hmac.compare_digest(expected, header or "")
 ```
 
-Sign the **raw** bytes, before any JSON parsing — re-serializing changes them.
+Compute the HMAC over the **raw request bytes** before parsing JSON, since re-serializing can change key order or whitespace.
 
-Delivery retries up to `reply.webhook_max_attempts` (3) with a 5s / 30s / 2m backoff,
-so your endpoint should tolerate the same answer arriving twice. `uid` is stable
-across retries and makes a good deduplication key.
+Failed deliveries retry up to `reply.webhook_max_attempts` times (default 3) with 5s / 30s / 2m backoff. Make your endpoint idempotent using `uid`, which stays the same across retries.
 
 ### The flat form
 
-A one-line `curl` can ask as well:
+Simple single-choice replies can also be sent with query parameters in one `curl` call:
 
 ```bash
 curl "https://push.example.com/api/v1/send/<token>?title=Deploy%3F&choices=Deploy,Hold&reply_timeout=30&reply_webhook=https://…"
@@ -287,10 +239,7 @@ curl "https://push.example.com/api/v1/send/<token>?title=Deploy%3F&choices=Deplo
 
 ### Callbacks to private addresses
 
-A public instance refuses callbacks to private addresses by default — that is an SSRF
-surface. A self-hosted one allows them, because the server sits inside your own network
-and those are exactly the addresses it needs to reach. The switch is
-`reply.public_allow_private`.
+Public instances block callbacks to private IP ranges by default to prevent SSRF. Self-hosted instances allow them by default so callbacks can reach internal services on your network. This behavior is controlled by `reply.public_allow_private`.
 
 ## Sending to many channels at once
 
@@ -301,22 +250,19 @@ curl -H 'Content-Type: application/json' -d '{
 }' https://push.example.com/api/v1/send/batch
 ```
 
-Results are reported per token, so one bad token does not fail the batch — the
-response carries `results`, `ok` and `failed`. One upstream call can reach many people
-without anyone holding a credential that can write to every channel.
+Results are reported per token in `results`, `ok`, and `failed`, so one invalid token will not fail the entire batch. This lets an upstream service notify multiple recipients in a single call without maintaining a global broadcast key.
 
-At most 200 channels per call.
+Up to 200 channels per request.
 
 ## Handing it to an AI agent
 
-The same send credential also works as an [MCP](https://modelcontextprotocol.io)
-endpoint over streamable HTTP, exposing a single tool that sends one notification.
+Any channel token also works as a Streamable HTTP [MCP](https://modelcontextprotocol.io) endpoint, exposing a single notification-sending tool.
 
 ```bash
 claude mcp add --transport http knockbox https://push.example.com/mcp/<token>
 ```
 
-Clients that take a config file want this:
+For clients configured via JSON:
 
 ```json
 {
@@ -329,81 +275,62 @@ Clients that take a config file want this:
 }
 ```
 
-An assistant that configures itself only needs the sentence "add an MCP server,
-Streamable HTTP, at this address" plus the address. All three forms sit on `/docs` and
-on a channel's send page with the address already filled in.
+For assistants that can add MCP servers from natural language, tell it to add a Streamable HTTP MCP server using that URL. All three formats are shown on `/docs` and on each channel page in the app with your server URL already filled in.
 
-It is the same path as `/api/v1/send` — same permission, same rate limit, same quota —
-so an agent that can run commands gains nothing by switching. What it buys is three
-things: clients without a shell can connect; a body with newlines and quotes never goes
-through shell quoting; and the tool sits in the agent's tool list, so nothing has to be
-pasted in first.
+The MCP endpoint goes through the same pipeline as `/api/v1/send` with identical permissions, rate limits, and quotas. Compared to calling `curl` from a shell, MCP helps in three practical ways: clients without shell access can still send notifications, multiline bodies with quotes do not need shell escaping, and the tool stays registered in the agent's tool list without repeating prompt instructions.
 
 ## Rate limits and quotas
 
-These are two different things, and both apply.
+Rate limits and quotas are separate mechanisms and apply at the same time.
 
-**Rate limit** is anti-abuse and applies everywhere, self-hosted included: every
-channel token gets `limit.send_qps` requests per second with a burst of
-`limit.send_burst` (20 and 60 by default). Over it, the server answers `429`. A leaked
-token cannot flood the database.
+**Rate limits** protect against abuse in both self-hosted and public modes: each channel token allows `limit.send_qps` requests per second with a burst of `limit.send_burst` (20 and 60 by default), returning HTTP `429` when exceeded. A leaked token cannot flood the database.
 
-**Quota** only exists on a public instance: `public.max_channels` per member,
-`public.max_messages_per_day` over a rolling 24 hours. A self-hosted instance has no
-quota at all.
+**Quotas** only apply in public mode: `public.max_channels` limits channels per member, and `public.max_messages_per_day` limits messages over a rolling 24-hour window. Self-hosted instances have no quotas.
 
-`limit.body_max_kb` (1 MB) rejects an oversized body rather than truncating it —
-silently losing the end of a message is worse than an error the sender can see.
+Bodies larger than `limit.body_max_kb` (1 MB by default) are rejected with an error rather than silently truncated.
 
 ## The CLI
 
-Every operation is a subcommand with `-h`; none of them requires touching the database.
+All admin tasks are available as subcommands (each supports `-h`), so you never need to edit the SQLite database directly:
 
 ```
 knockbox serve                 start the server
-knockbox user add <name>       create an admin account (prompts for the password)
+knockbox user add <name>       create an admin account (prompts for password)
 knockbox user passwd <name>    reset a password
 knockbox user list             list accounts
-knockbox pair                  issue a pairing code and print it as a QR code
+knockbox pair                  issue a pairing code and print a QR code in the terminal
 ```
 
-Passwords are read interactively by default, and also accept a pipe
-(`echo 's3cret' | knockbox user passwd admin`). Passing one as a flag is possible but
-leaves it in `ps`.
+Passwords are read interactively without echo by default, and can also be piped via stdin (`echo 's3cret' | knockbox user passwd admin`). Passing a password via a command-line flag is supported, but exposes it briefly in `ps`.
 
 ## What is a public contract
 
-`/api/v1` is: sending, and the endpoints the iOS app uses. Those are documented here
-and will not change shape without a reason.
+Only endpoints under `/api/v1` (sending and iOS client sync endpoints) are considered stable public APIs. Their formats are documented here and will not change without reason.
 
-Everything under `/admin/api/` is **not**. It exists to serve the admin interface that
-ships in this repository, shares its session cookie, and will change whenever that
-interface does. Do not build against it — to script this server, use `/api/v1` and the
-CLI.
+Endpoints under `/admin/api/` are internal to the bundled web admin UI, share its session cookie, and may change whenever the UI changes. Do not build integrations against `/admin/api/`; use `/api/v1` and the CLI for automation.
 
 ## Endpoint reference
 
 Unauthenticated:
 
-| Method | Path | What it does |
+| Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/server` | Name, version and feature list. Call it before pairing to tell "wrong address" apart from "wrong code". |
-| `POST` | `/api/v1/pair` | Exchange a pairing code for a device token. Rate limited per IP. |
-| `GET` | `/api/v1/file/:uid` | Download an attachment. Signature only, no session. |
-| `GET` | `/health` | Liveness, including database connectivity. |
+| `GET` | `/api/v1/server` | Server name, version, and feature flags. Useful before pairing to distinguish a wrong URL from a bad pairing code. |
+| `POST` | `/api/v1/pair` | Exchange a pairing code for a device token (rate limited per IP). |
+| `GET` | `/api/v1/file/:uid` | Download an attachment (signature verified, no session required). |
+| `GET` | `/health` | Health check, including database connectivity. |
 
-Channel token — write only, scoped to one channel:
+Channel token (write-only, scoped to a single channel):
 
-| Method | Path | What it does |
+| Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/v1/send` | Send, token in a header, query or form field. |
-| `POST` `GET` | `/api/v1/send/:token` | Send, token in the path. |
-| `POST` | `/api/v1/send/batch` | Send to several channels, per-token results. |
+| `POST` | `/api/v1/send` | Send a message with the token in a header, query param, or form field. |
+| `POST` `GET` | `/api/v1/send/:token` | Send a message with the token in the path. |
+| `POST` | `/api/v1/send/batch` | Send to multiple channels with per-token results. |
 | `POST` | `/api/v1/upload` | Upload an attachment. |
-| — | `/mcp/:token` | The MCP endpoint, streamable HTTP. |
+| `-` | `/mcp/:token` | Streamable HTTP MCP endpoint. |
 
-Device token — what the iOS app uses. Listed so you know what the app can do, not as
-an invitation to write a second client:
+Device token (used internally by the iOS app, listed here for reference):
 
 | Method | Path |
 |---|---|
