@@ -33,7 +33,7 @@ jobs:
 
       # action 的大版本和 golangci-lint 的大版本是绑死的：v6 只吃 golangci-lint v1，
       # v7 起才是 v2。配置在 .golangci.yml，本地 `make lint` 跑的是同一份。
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.13.2
 
